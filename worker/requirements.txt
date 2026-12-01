@@ -1,0 +1,21 @@
+# Local GPU worker (native Mac or CUDA container). Hunyuan3D-2 needs these exact pins.
+torch==2.15.0
+torchvision==0.29.2
+transformers==4.46.3
+diffusers==0.31.0
+huggingface-hub<0.26
+accelerate==1.16.0
+safetensors==0.8.0
+einops==0.8.2
+omegaconf==2.4.0
+opencv-python-headless
+pymeshlab==2025.7.post1
+trimesh==5.2.2
+fast-simplification==0.2.0
+pygltflib==1.16.5
+xatlas==0.0.11
+rembg==2.0.88
+onnxruntime==1.32.0
+fastapi==0.165.0
+uvicorn==0.55.0
+python-multipart==0.0.34

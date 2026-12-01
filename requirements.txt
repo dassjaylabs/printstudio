@@ -1,0 +1,25 @@
+# App container (CPU): UI, cloud providers, mesh repair, colours, slicing glue.
+gradio==6.32.0
+anthropic==2.14.0
+google-genai==3.6.1
+google-auth==2.63.1
+tripo3d==1.0.0
+pydantic==2.14.4
+httpx==0.29.0
+SQLAlchemy>=2.0,<3
+psycopg[binary]>=3.2,<4
+numpy==2.4.6
+scipy==1.17.1
+pillow==13.0.0
+matplotlib==3.11.2
+trimesh==5.2.2
+pymeshlab==2025.7.post1
+manifold3d==3.5.5
+fast-simplification==0.2.0
+scikit-image==0.26.0
+networkx==3.6.1
+rtree==1.4.1
+shapely==2.2.0
+rembg==2.0.88
+onnxruntime==1.32.0
+cadquery==2.8.0

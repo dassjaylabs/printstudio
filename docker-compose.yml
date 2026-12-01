@@ -1,0 +1,52 @@
+# PrintStudio: docker compose up -d   ->  http://localhost:7860
+# NVIDIA GPU host with local models:  docker compose --profile gpu up -d  (and LOCAL_WORKER_URL=http://worker:8765)
+name: printstudio
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: printstudio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-printstudio}
+      POSTGRES_DB: printstudio
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "printstudio", "-d", "printstudio"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    image: printstudio-app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://printstudio:${POSTGRES_PASSWORD:-printstudio}@db:5432/printstudio
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-7860}:7860"
+    volumes:
+      - ./data:/data             # orders: designs, 3D models, 3MF, G-code (browsable on your disk)
+      - ./secrets:/secrets:ro    # optional: gcp-service-account.json
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach a native GPU worker on the host
+    depends_on:
+      db: { condition: service_healthy }
+
+  worker:
+    profiles: ["gpu"]
+    build: { context: ., dockerfile: docker/Dockerfile.gpu }
+    image: printstudio-worker
+    restart: unless-stopped
+    volumes:
+      - models:/models
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+
+volumes:
+  pgdata:
+  models:

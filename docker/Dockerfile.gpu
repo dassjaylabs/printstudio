@@ -1,0 +1,15 @@
+# Local GPU worker for NVIDIA/Linux hosts: Hunyuan3D-2 shape + texture, SDXL.
+# (Apple Silicon: Docker can't use the Mac GPU, so run the worker natively; see README.)
+FROM pytorch/pytorch:2.7.1-cuda12.8-cudnn9-devel
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 DEBIAN_FRONTEND=noninteractive HF_HOME=/models
+RUN apt-get update && apt-get install -y --no-install-recommends git libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
+WORKDIR /worker
+RUN git clone --depth 1 https://github.com/Tencent-Hunyuan/Hunyuan3D-2 /opt/Hunyuan3D-2 \
+    && pip install -e /opt/Hunyuan3D-2 \
+    && cd /opt/Hunyuan3D-2/hy3dgen/texgen/custom_rasterizer && pip install --no-build-isolation . \
+    && cd /opt/Hunyuan3D-2/hy3dgen/texgen/differentiable_renderer && pip install --no-build-isolation .
+COPY worker/requirements.txt /tmp/req.txt
+RUN grep -vE "^torch(vision)?==" /tmp/req.txt > /tmp/req2.txt && pip install -r /tmp/req2.txt
+COPY worker ./worker
+EXPOSE 8765
+CMD ["uvicorn", "worker.server:app", "--host", "0.0.0.0", "--port", "8765"]

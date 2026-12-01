@@ -1,0 +1,26 @@
+# secrets
+.env
+.env.*
+!.env.example
+secrets/*
+!secrets/README.md
+*.pem
+*service-account*.json
+
+# data / customer orders / model weights
+data/
+jobs/
+weights/
+worker/vendor/
+*.glb
+*.stl
+*.3mf
+*.gcode
+
+# python / os
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
+*.log
