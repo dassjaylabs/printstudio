@@ -67,5 +67,9 @@ CSS = """
 @keyframes sp{to{transform:rotate(360deg)}}
 .stagecard{border-radius:14px!important}
 .hint{opacity:.8;font-size:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:6px 0 12px}
+.card{padding:14px;border-radius:14px;background:var(--block-background-fill);border:1px solid var(--border-color-primary)}
+.card .n{font-size:26px;font-weight:700} .card .l{opacity:.75;font-size:13px;margin-top:2px}
+.queue{margin:0;padding-left:18px;font-size:14px}
 """
 

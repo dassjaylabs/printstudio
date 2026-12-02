@@ -8,8 +8,8 @@ import json
 import os
 from pathlib import Path
 
-MODELS = {"Nano Banana Pro (best detail)": "gemini-3-pro-image",
-          "Nano Banana 2.1 (fast)": "gemini-nano-banana-2.1"}
+MODELS = {"gemini-pro": ("Gemini Nano Banana Pro (best detail)", "gemini-3-pro-image", 0.134),
+          "gemini-fast": ("Gemini Nano Banana 2.1 (fast)", "gemini-nano-banana-2.1", 0.039)}   # (label, model, ~USD/image)
 
 
 def _sa():
@@ -27,6 +27,19 @@ def _mode():
 
 def available():
     return (True, "") if _mode() else (False, "set GEMINI_API_KEY or a Vertex service account")
+
+
+def _client():
+    if _mode() == "vertex":
+        return _vertex_client()
+    from google import genai
+    return genai.Client(api_key=os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
+
+
+def test_connection():
+    c = _client()
+    m = c.models.get(model=os.environ.get("GEMINI_IMAGE_MODEL", "gemini-3-pro-image"))
+    return f"OK · {_mode()} · {m.name.split('/')[-1]}"
 
 
 def _vertex_client():
@@ -65,8 +78,8 @@ def _generate(c, model, text, photo):
     raise RuntimeError("Gemini returned no image (possibly blocked by its safety filter).")
 
 
-def design_image(prompt, out_path, photo=None, variation=0, model="gemini-3-pro-image"):
-    model = os.environ.get("GEMINI_IMAGE_MODEL", model)
+def design_image(prompt, out_path, photo=None, variation=0, model=None):
+    model = model or os.environ.get("GEMINI_IMAGE_MODEL", "gemini-3-pro-image")
     text = prompt + (f"\n(Variation {variation + 1}: vary the pose slightly.)" if variation else "")
     if _mode() == "vertex":
         Path(out_path).write_bytes(_generate(_vertex_client(), model, text, photo))

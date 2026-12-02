@@ -1,6 +1,24 @@
-# PrintStudio: docker compose up -d   ->  http://localhost:7860
-# NVIDIA GPU host with local models:  docker compose --profile gpu up -d  (and LOCAL_WORKER_URL=http://worker:8765)
+# PrintStudio:  cp .env.example .env && docker compose up -d   ->  http://localhost:7860
+# NVIDIA host with local models:  docker compose --profile gpu up -d   (LOCAL_WORKER_URL=http://worker:8765)
 name: printstudio
+
+x-app: &app
+  build: { context: ., dockerfile: docker/Dockerfile }
+  image: printstudio-app:${PRINTSTUDIO_VERSION:-latest}
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://printstudio:${POSTGRES_PASSWORD:-printstudio}@db:5432/printstudio
+  volumes:
+    - ./data:/data             # orders: designs, 3D models, 3MF, G-code (browsable on your disk)
+    - ./secrets:/secrets:ro    # optional: gcp-service-account.json
+  extra_hosts:
+    - "host.docker.internal:host-gateway"   # reach a native GPU worker on the host (Mac)
+  depends_on:
+    db: { condition: service_healthy }
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
 
 services:
   db:
@@ -18,27 +36,36 @@ services:
       timeout: 3s
       retries: 20
 
+  # Web UI + REST API (light: never runs mesh processing itself)
   app:
-    build: { context: ., dockerfile: docker/Dockerfile }
-    image: printstudio-app
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql+psycopg://printstudio:${POSTGRES_PASSWORD:-printstudio}@db:5432/printstudio
+    <<: *app
+    command: ["python", "-m", "printstudio"]
     ports:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-7860}:7860"
-    volumes:
-      - ./data:/data             # orders: designs, 3D models, 3MF, G-code (browsable on your disk)
-      - ./secrets:/secrets:ro    # optional: gcp-service-account.json
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # reach a native GPU worker on the host
-    depends_on:
-      db: { condition: service_healthy }
+    mem_limit: ${APP_MEM_LIMIT:-2g}
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:7860/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
 
+  # Background task runner: briefs, designs, 3D builds, repair, colours, slicing (one at a time)
+  runner:
+    <<: *app
+    command: ["python", "-m", "printstudio.runner"]
+    mem_limit: ${RUNNER_MEM_LIMIT:-7g}
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import printstudio.db as d; d.ping()"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+
+  # Local GPU worker for NVIDIA hosts (Apple Silicon: run it natively, see README)
   worker:
     profiles: ["gpu"]
     build: { context: ., dockerfile: docker/Dockerfile.gpu }
-    image: printstudio-worker
+    image: printstudio-worker:${PRINTSTUDIO_VERSION:-latest}
     restart: unless-stopped
     volumes:
       - models:/models

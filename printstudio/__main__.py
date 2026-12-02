@@ -1,3 +1,3 @@
-from .ui import main
+from .api import main
 
 main()

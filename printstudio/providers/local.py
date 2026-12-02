@@ -12,14 +12,28 @@ from ..config import LOCAL_WORKER_URL
 _health_cache = {}
 
 
-def health():
+def health(max_age=15):
+    """Cached worker health (the UI asks often; don't block it on a dead worker)."""
+    import time
     if not LOCAL_WORKER_URL:
         return None
+    if _health_cache and time.time() - _health_cache["t"] < max_age:
+        return _health_cache["v"]
     try:
-        r = httpx.get(LOCAL_WORKER_URL + "/health", timeout=3)
-        return r.json() if r.status_code == 200 else None
+        r = httpx.get(LOCAL_WORKER_URL + "/health", timeout=2)
+        v = r.json() if r.status_code == 200 else None
     except Exception:
-        return None
+        v = None
+    _health_cache.update(t=time.time(), v=v)
+    return v
+
+
+def test_connection():
+    _health_cache.clear()
+    h = health()
+    if not h:
+        raise RuntimeError(f"worker not reachable at {LOCAL_WORKER_URL or '(LOCAL_WORKER_URL unset)'}")
+    return f"OK · device {h['device']} · texture {'yes' if h.get('texture') else 'no'}"
 
 
 def available():

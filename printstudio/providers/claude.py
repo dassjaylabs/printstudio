@@ -30,7 +30,7 @@ def parse(schema, system, content):
     for model in dict.fromkeys((MODEL, FALLBACK)):
         try:
             resp = c.messages.parse(model=model, max_tokens=16000, system=system,
-                                    thinking={"type": "adaptive"},
+                                    output_config={"effort": "high"},
                                     messages=[{"role": "user", "content": content}], output_format=schema)
         except (anthropic.NotFoundError, anthropic.PermissionDeniedError, anthropic.BadRequestError) as e:
             last = e
@@ -38,8 +38,27 @@ def parse(schema, system, content):
         if resp.stop_reason == "refusal" or resp.parsed_output is None:
             last = RuntimeError(f"{model} declined")
             continue
+        _record_usage(model, resp.usage)
         return resp.parsed_output
     raise RuntimeError(f"Claude call failed: {last}")
+
+
+# USD per million tokens (input, output). Override with CLAUDE_PRICES='{"model": [in, out]}'.
+PRICES = {"claude-fable-5-2": (8.0, 40.0), "claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (3.0, 15.0)}
+PRICES.update({k: tuple(v) for k, v in json.loads(os.environ.get("CLAUDE_PRICES", "{}")).items()})
+last_cost = {"usd": 0.0, "model": ""}
+
+
+def _record_usage(model, usage):
+    pin, pout = PRICES.get(model, (8.0, 40.0))
+    tin = (usage.input_tokens or 0) + (getattr(usage, "cache_creation_input_tokens", 0) or 0) * 1.25 \
+        + (getattr(usage, "cache_read_input_tokens", 0) or 0) * 0.1
+    last_cost.update(usd=(tin * pin + (usage.output_tokens or 0) * pout) / 1e6, model=model)
+
+
+def test_connection():
+    m = client().models.retrieve(MODEL)
+    return f"OK · {m.id}"
 
 
 def img_block(path):

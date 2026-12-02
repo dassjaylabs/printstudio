@@ -23,3 +23,4 @@ shapely==2.2.0
 rembg==2.0.88
 onnxruntime==1.32.0
 cadquery==2.8.0
+alembic>=1.13,<2
