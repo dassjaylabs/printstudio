@@ -17,7 +17,14 @@ For each step of the pipeline you pick a **cloud API** (best quality) or a **loc
 | ⑦ Visual QA | Claude inspects renders of what will be printed | skip |
 
 Also included: **photo lithophanes**, and **exact-size parts**: CadQuery templates, or Claude writes CAD code from a description.
-Every order is saved: metadata in **Postgres**, files in `./data/jobs/<order>/`.
+
+### What you get
+- **Order management:** customer, channel (Etsy and others), order number, price, notes, and a lifecycle: designing → pick design → building → ready → printing → shipped → delivered. Search and filters, plus a dashboard with order value and API spend.
+- **Switch cloud or local in one click:** presets **☁️ All cloud · ⚖️ Hybrid · 🖥️ Fully local · 📷 Photo → local 3D**, a saved default per step, a per-order override, and free connection tests.
+- **Background processing:** a separate **runner** service works through a durable Postgres queue. Close the browser and it keeps going. If it crashes or restarts, it resumes where it stopped. Paid cloud jobs are checkpointed, so a retry **never pays twice**.
+- **Cost tracking:** every paid API call is recorded on its order: Claude by actual tokens, the others as estimates.
+- **REST API** with a bearer token at `/api/docs`, for connecting your store or scripts.
+- **Optional login**, health checks, log rotation, memory limits, **backups**, database **migrations**, and tests with CI.
 
 ## Quick start (Docker)
 
@@ -31,7 +38,18 @@ open http://localhost:7860
 - Requirements: Docker. Give Docker at least **8 GB of memory**: Tripo models are about 5M triangles.
 - Your data: `./data` (orders) and the `pgdata` volume (database). Both survive `docker compose down`.
   `docker compose down -v` deletes the database.
-- **🔌 Setup tab** shows which providers are ready.
+- **⚙️ Settings tab:** pick presets and defaults, see which providers are ready, and test connections.
+- Day to day: `make up` · `make logs` · `make backup` · `make update` (pulls and migrates automatically) · `make test`
+
+### Architecture
+```
+ browser ──► app (FastAPI + Gradio UI + REST API) ──┐
+                                                    ├──► Postgres (orders, task queue, settings)
+            runner (task queue: brief, designs, ────┘          ▲
+            3D, repair, colours, slicing)                       │
+                 │  cloud: Claude · Gemini · Tripo               ./data/jobs (files)
+                 └─ local: GPU worker (Mac native / NVIDIA container)
+```
 
 ### API keys (`.env`)
 
@@ -52,6 +70,7 @@ Docker on macOS **can't use the Mac GPU**, so the worker runs natively next to t
 ```bash
 ./scripts/setup_worker_mac.sh --texture   # one-time: ~40 GB of models; --texture needs Xcode
 ./scripts/start_worker_mac.sh             # serves http://127.0.0.1:8765
+./scripts/install_worker_service_mac.sh   # optional: auto-start at login, restart on crash
 ```
 Keep `LOCAL_WORKER_URL=http://host.docker.internal:8765` in `.env`.
 Shape generation takes about 1–2 min on MPS. Texture painting (MLX port) takes about 2–4 min and peaks around 40–55 GB of unified memory, so 64 GB is recommended.
@@ -91,8 +110,21 @@ docker/                 Dockerfiles (app: CPU; gpu: CUDA worker)
 scripts/                Mac worker setup, import of old job folders
 ```
 
+## REST API
+Set `API_TOKEN` in `.env`, then see the interactive docs at `/api/docs`.
+```bash
+curl -H "Authorization: Bearer $API_TOKEN" -F text="corgi figurine, red collar" -F photo=@dog.jpg \
+     -F preset=cloud -F channel=Etsy -F external_id=3141 http://localhost:7860/api/orders
+# then: POST /api/orders/{id}/designs, POST /api/orders/{id}/build, GET /api/orders/{id}, files under /api/orders/{id}/files/
+```
+
+## Backups
+`./scripts/backup.sh` writes the database and order files to `./backups/<time>/`. `./scripts/restore.sh backups/<time>` restores them.
+Backups contain customer data and are git-ignored.
+
 ## Security notes
-- The app has **no login**. It binds to `127.0.0.1` by default, so don't expose it publicly without a reverse proxy and auth in front.
+- Set `ADMIN_PASSWORD` to require a login. Without it the UI is open, which is fine only on `127.0.0.1`, the default.
+  To expose the app, put HTTPS (a reverse proxy) in front as well.
 - Keys stay in `.env` and `secrets/`, which are git-ignored.
 - Free-form CAD runs model-written CadQuery code in a subprocess inside the container.
 

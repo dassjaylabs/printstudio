@@ -24,6 +24,53 @@ def _keepalive(task_id, done: threading.Event):
         db.heartbeat(task_id, LEASE_S)
 
 
+HEAVY = {"build", "lithophane", "part"}     # run in a fresh process: frees all memory afterwards
+
+
+def _child(t, q):
+    try:
+        HANDLERS[t["type"]](Ctx(t))
+        q.put(("done", ""))
+    except Cancelled:
+        q.put(("cancelled", ""))
+    except PrintCheckFailed as e:
+        q.put(("check", str(e)))
+    except Exception as e:
+        q.put(("error", f"{type(e).__name__}: {e}\n{traceback.format_exc()[-3000:]}"))
+
+
+def _run_isolated(t):
+    import multiprocessing as mp
+    ctx = mp.get_context("spawn")
+    q = ctx.Queue()
+    p = ctx.Process(target=_child, args=(t, q), daemon=True)
+    p.start()
+    import queue as _q
+    res = None
+    while res is None and p.is_alive():
+        try:
+            res = q.get(timeout=1)
+        except _q.Empty:
+            pass
+    if res is None:                      # child exited; drain a result it may have just sent
+        try:
+            res = q.get(timeout=2)
+        except _q.Empty:
+            pass
+    p.join()
+    if res is not None:
+        kind, msg = res
+    else:
+        kind, msg = "error", f"worker process died (exit code {p.exitcode}; out of memory? raise RUNNER_MEM_LIMIT)"
+    if kind == "done":
+        return
+    if kind == "cancelled":
+        raise Cancelled()
+    if kind == "check":
+        raise PrintCheckFailed(msg)
+    raise RuntimeError(msg)
+
+
 def run_one(t):
     log.info("task %s %s for %s (attempt %s)", t["id"], t["type"], t["job_id"], t["attempts"])
     if t["attempts"] > MAX_ATTEMPTS:
@@ -32,7 +79,10 @@ def run_one(t):
     done = threading.Event()
     threading.Thread(target=_keepalive, args=(t["id"], done), daemon=True).start()
     try:
-        HANDLERS[t["type"]](Ctx(t))
+        if t["type"] in HEAVY:
+            _run_isolated(t)
+        else:
+            HANDLERS[t["type"]](Ctx(t))
         db.finish(t["id"], "done")
     except Cancelled:
         log.info("task %s cancelled", t["id"])

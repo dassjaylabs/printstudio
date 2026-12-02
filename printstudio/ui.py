@@ -105,7 +105,7 @@ def compute_view(job_id):
     busy = bool(last and last["status"] in ("queued", "running"))
     stages = tasks.BUILD_STAGES if (build and build["type"] == "build") else tasks.SIMPLE_STAGES
     if build:
-        failed = build["stage"] if build["status"] == "failed" else None
+        failed = max(build["stage"], 0) if build["status"] == "failed" else None
         cur = len(stages) if build["status"] == "done" else max(build["stage"], 0)
         labels = list(stages)
         if (build.get("checkpoint") or {}).get("qa_skipped"):
@@ -248,6 +248,12 @@ def start_build(job_id, chosen, height, colors, mesh_p, qa_p, profile, supports,
               "preview_print_color.glb", "print.gcode", "print.3mf", "qa_views.png", "report.json",
               "model.stl.view.glb", "preview_print_color.glb.view.glb"):
         (d / f).unlink(missing_ok=True)       # a new build starts clean
+    # the picked image may be a UI temp file: copy it to the order folder (shared with the runner)
+    src = Path(chosen)
+    match = next((Path(p) for p in (j["designs"] or []) if Path(p).name == src.name and Path(p).exists()), None)
+    chosen = str(match or d / "chosen.png")
+    if not match:
+        shutil.copy(src, chosen)
     db.update(job_id, report=None, providers={**(j["providers"] or {}), "mesh": mesh_p, "qa": qa_p})
     db.enqueue(job_id, "build", {"design": chosen, "height": height, "colors": int(colors), "mesh": mesh_p,
                                  "qa": qa_p, "profile": profile, "supports": bool(supports),

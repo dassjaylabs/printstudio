@@ -49,33 +49,60 @@ def _make_watertight(m: trimesh.Trimesh):
     return _solidify(m)
 
 
-def _surface_voxels(m: trimesh.Trimesh, pitch, pad, chunk=20000):
-    """Mark every voxel the surface passes through. Chunked so peak memory stays small
-    (trimesh's voxelized() subdivides the whole mesh at once and needs >8GB on big models)."""
+def _surface_voxels(m: trimesh.Trimesh, pitch, pad, max_points=1_500_000):
+    """Mark every voxel the surface passes through, in memory-bounded batches.
+    Batches are formed by triangle AREA (not count): flat caps can be single huge triangles
+    that subdivide into millions of points (trimesh's voxelized() needs >8GB on big models)."""
     origin = m.bounds[0] - pad * pitch
     shape = np.ceil(m.extents / pitch).astype(int) + 2 * pad + 1
     grid = np.zeros(shape, dtype=bool)
-    for i in range(0, len(m.faces), chunk):
-        v, _ = trimesh.remesh.subdivide_to_size(m.vertices, m.faces[i:i + chunk], max_edge=pitch / 2, max_iter=30)
-        idx = np.floor((v - origin) / pitch).astype(int)
-        idx = np.clip(idx, 0, shape - 1)
+    edge = pitch / 2
+    # subdivide_to_size splits every edge in half each pass, so a face becomes ~4^passes pieces,
+    # where passes depends on its LONGEST edge (slivers explode even with tiny area)
+    longest = np.linalg.norm(m.vertices[m.faces] - m.vertices[np.roll(m.faces, 1, axis=1)], axis=2).max(1)
+    pts_per_face = 4.0 ** np.ceil(np.log2(np.maximum(longest / edge, 1.0)))
+    order = np.argsort(pts_per_face)
+    csum = np.cumsum(pts_per_face[order])
+    cuts = np.searchsorted(csum, np.arange(max_points, csum[-1] + max_points, max_points))
+    start = 0
+    for end in list(cuts) + [len(order)]:
+        end = max(end, start + 1)
+        if start >= len(order):
+            break
+        idx_f = order[start:end]
+        start = end
+        f = m.faces[idx_f]
+        used, inv = np.unique(f, return_inverse=True)          # only this batch's vertices
+        v, _ = trimesh.remesh.subdivide_to_size(m.vertices[used], inv.reshape(-1, 3), max_edge=edge, max_iter=40)
+        idx = np.clip(np.floor((v - origin) / pitch).astype(int), 0, shape - 1)
         grid[idx[:, 0], idx[:, 1], idx[:, 2]] = True
     return grid, origin
 
 
 def _solidify(m: trimesh.Trimesh, res=450, seal_voxels=2):
-    """Turn a leaky AI surface into a SOLID: voxelize the surface, seal small gaps, flood-fill
-    the outside, and treat everything not reachable from outside as material.
+    """Turn a leaky AI surface into a SOLID: voxelize the surface, seal gaps, flood-fill the
+    outside, and treat everything not reachable from outside as material.
+    If the flood leaks inside (almost no interior found), retry with stronger sealing.
     (A plain voxel .fill() leaks through gaps and yields a hollow ~1mm skin.)"""
     pitch = m.extents.max() / res
-    surf, origin = _surface_voxels(m, pitch, pad=seal_voxels + 2)
-    sealed = ndimage.binary_closing(surf, iterations=seal_voxels)
+    pad = 12
+    surf, origin = _surface_voxels(m, pitch, pad=pad)
+    solid = None
+    for seal in (seal_voxels, 4, 8):
+        # thicken the shell so gaps narrower than ~2*seal voxels close, find the outside,
+        # then grow the outside back by the same amount (keeps the true surface position)
+        thick = ndimage.binary_dilation(surf, iterations=seal)
+        outside, _ = ndimage.label(~thick)
+        del thick
+        border = np.unique(np.concatenate([outside[0].ravel(), outside[-1].ravel(), outside[:, 0].ravel(),
+                                           outside[:, -1].ravel(), outside[:, :, 0].ravel(), outside[:, :, -1].ravel()]))
+        exterior = np.isin(outside, border[border > 0])
+        del outside
+        solid = ~ndimage.binary_dilation(exterior, iterations=seal) | surf
+        del exterior
+        if int(solid.sum()) > 2 * int(surf.sum()):     # found a real inside: done
+            break
     del surf
-    outside, _ = ndimage.label(~sealed)
-    border = np.unique(np.concatenate([outside[0].ravel(), outside[-1].ravel(), outside[:, 0].ravel(),
-                                       outside[:, -1].ravel(), outside[:, :, 0].ravel(), outside[:, :, -1].ravel()]))
-    solid = ~np.isin(outside, border[border > 0])
-    del outside, sealed
     r = trimesh.voxel.ops.matrix_to_marching_cubes(solid, pitch=pitch)
     r.apply_translation(origin)   # marching cubes is in voxel-index space: map back to the mesh frame
     trimesh.smoothing.filter_taubin(r, iterations=8)

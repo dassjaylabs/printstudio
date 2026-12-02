@@ -1,0 +1,23 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build app image
+        run: docker build -f docker/Dockerfile -t printstudio-app:ci .
+      - name: Unit + integration tests (no API keys, no GPU)
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e PYTHONPATH=/src printstudio-app:ci \
+            sh -c "pip install -q --user -r requirements-dev.txt && python -m pytest -q tests"
+      - name: Compose smoke test (Postgres + migrations + app + runner)
+        run: |
+          cp .env.example .env
+          docker compose up -d --wait --wait-timeout 180 app runner
+          curl -fs http://127.0.0.1:7860/healthz
+          docker compose logs runner | grep "runner ready"
+          docker compose down -v
